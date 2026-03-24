@@ -34,7 +34,7 @@ type payloadSet struct {
 	base       payloadBase // Payload base to access data from.
 	offset     uint8       // Number of bytes to skip after the base for data.
 	blen       uint8       // Number of bytes to load.
-	sreg       uint8       // Number of the source register.
+	sregIdx    uint8       // Index of the source register in registerSet.data.
 	csumType   uint8       // Type of checksum to use.
 	csumOffset uint8       // Number of bytes to skip after the base for checksum.
 	csumFlags  uint8       // Flags for checksum.
@@ -86,7 +86,11 @@ func newPayloadSet(base payloadBase, offset, blen, sreg, csumType, csumOffset, c
 	if csumFlags&^linux.NFT_PAYLOAD_L4CSUM_PSEUDOHDR != 0 {
 		return nil, syserr.NewAnnotatedError(syserr.ErrInvalidArgument, fmt.Sprintf("invalid checksum flags: %d", csumFlags))
 	}
-	return &payloadSet{base: base, offset: offset, blen: blen, sreg: sreg,
+	sregIdx, err := regNumToIdx(sreg, int(blen))
+	if err != nil {
+		return nil, err
+	}
+	return &payloadSet{base: base, offset: offset, blen: blen, sregIdx: sregIdx,
 		csumType: csumType, csumOffset: csumOffset, csumFlags: csumFlags}, nil
 }
 
@@ -103,7 +107,7 @@ func (op payloadSet) evaluate(regs *registerSet, pkt *stack.PacketBuffer, rule *
 	}
 
 	// Gets the register data assumed to be in Big Endian.
-	regData := getRegisterBuffer(regs, op.sreg)[:op.blen]
+	regData := regs.data[op.sregIdx : op.sregIdx+op.blen]
 
 	// Returns early if the source data is the same as the existing payload data.
 	if slices.Equal(regData, payload[op.offset:op.offset+op.blen]) {
@@ -190,7 +194,7 @@ func (op payloadSet) GetExprName() string {
 
 func (op payloadSet) Dump() ([]byte, *syserr.AnnotatedError) {
 	m := &nlmsg.Message{}
-	m.PutAttr(linux.NFTA_PAYLOAD_SREG, nlmsg.PutU32(uint32(op.sreg)))
+	m.PutAttr(linux.NFTA_PAYLOAD_SREG, nlmsg.PutU32(formatRegIdxForDump(op.sregIdx)))
 	m.PutAttr(linux.NFTA_PAYLOAD_BASE, nlmsg.PutU32(uint32(op.base)))
 	m.PutAttr(linux.NFTA_PAYLOAD_OFFSET, nlmsg.PutU32(uint32(op.offset)))
 	m.PutAttr(linux.NFTA_PAYLOAD_LEN, nlmsg.PutU32(uint32(op.blen)))
